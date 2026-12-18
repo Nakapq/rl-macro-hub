@@ -15,6 +15,7 @@ public sealed partial class BackwardsRunViewModel : ObservableObject
     private readonly SynchronizationContext? _synchronizationContext;
 
     [ObservableProperty] private bool _enabled;
+    [ObservableProperty] private bool _runBlockEnabled;
     [ObservableProperty] private int _selectedModeIndex;
     [ObservableProperty] private string _selectedResetHotkey = "Unbound";
     [ObservableProperty] private string _saveStatus = string.Empty;
@@ -47,6 +48,7 @@ public sealed partial class BackwardsRunViewModel : ObservableObject
         }
         _settings.Current.BackwardsRun.ResetHotkey = resetHotkey;
         _settings.Current.BackwardsRun.Enabled = Enabled;
+        _settings.Current.BackwardsRun.RunBlockEnabled = RunBlockEnabled;
         _settings.Current.BackwardsRun.Mode = SelectedModeIndex switch
         {
             1 => BackwardsRunMode.Legacy,
@@ -62,6 +64,7 @@ public sealed partial class BackwardsRunViewModel : ObservableObject
     private void LoadFrom(BackwardsRunConfiguration configuration)
     {
         Enabled = configuration.Enabled;
+        RunBlockEnabled = configuration.RunBlockEnabled;
         SelectedResetHotkey = ResetHotkeyOptions.FirstOrDefault(key =>
             string.Equals(key, configuration.ResetHotkey, StringComparison.OrdinalIgnoreCase)) ?? "Unbound";
         SelectedModeIndex = configuration.Mode switch

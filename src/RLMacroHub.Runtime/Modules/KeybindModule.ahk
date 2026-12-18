@@ -1,4 +1,6 @@
 class KeybindModule {
+    static GameKeyPressMs := 12
+
     __New(state, configuration, context, inventory, abilitySelection, logger) {
         this.State := state
         this.Configuration := configuration
@@ -7,6 +9,8 @@ class KeybindModule {
         this.AbilitySelection := abilitySelection
         this.Logger := logger
         this.Registrations := []
+        this.PendingAbilityKey := ""
+        this.AbilityKeyReleaseCallback := ObjBindMethod(this, "ReleasePendingAbilityKey")
     }
 
     Register() {
@@ -28,12 +32,21 @@ class KeybindModule {
     }
 
     Unregister() {
+        this.ReleasePendingAbilityKey()
         HotIfWinActive RobloxContext.WindowSelector
         for registration in this.Registrations {
             try Hotkey registration.Name, "Off"
         }
         HotIfWinActive
         this.Registrations := []
+    }
+
+    GetRegisteredCallback(hotkeyName) {
+        for registration in this.Registrations {
+            if registration.Name = hotkeyName
+                return registration.Callback
+        }
+        return ""
     }
 
     Handle(binding, *) {
@@ -49,24 +62,36 @@ class KeybindModule {
         isShiftTrigger := this.IsShift(source)
         isWinTrigger := this.IsWin(source)
 
-        if !isControlTrigger && GetKeyState("Ctrl", "P") {
+        if !isControlTrigger && this.IsKeyHeld("Ctrl") {
             this.SendOriginalKey(source)
             return
         }
-        if !isAltTrigger && GetKeyState("Alt", "P") {
+        if !isAltTrigger && this.IsKeyHeld("Alt") {
             this.SendOriginalKeyPassthrough(source)
             return
         }
-        if !isShiftTrigger && GetKeyState("Shift", "P") {
+        if !isShiftTrigger && this.IsKeyHeld("Shift") {
             this.SendOriginalKeyPassthrough(source)
             return
         }
-        if !isWinTrigger && (GetKeyState("LWin", "P") || GetKeyState("RWin", "P")) {
+        if !isWinTrigger && (this.IsKeyHeld("LWin") || this.IsKeyHeld("RWin")) {
             this.SendOriginalKeyPassthrough(source)
             return
         }
 
-        wasHolding := GetKeyState("LButton", "P")
+        if this.State.FastClickLoopRunning && this.IsKeyHeld("LButton")
+            && this.AbilitySelection.CanKeepAutoclicking(target) {
+            modifier := isControlTrigger ? "Ctrl" : (isAltTrigger ? "Alt" : (isShiftTrigger ? "Shift" : ""))
+            try this.SendAbilityWhileAutoclicking(target, modifier)
+            catch as error {
+                try this.ReleasePendingAbilityKey()
+                this.Logger.Error("Binding '" source "' -> '" target "' failed: " error.Message)
+            }
+            return
+        }
+
+        this.ReleasePendingAbilityKey()
+        wasHolding := this.IsKeyHeld("LButton")
         wasEnabled := this.State.Enabled
         this.State.RemapBusy := true
 
@@ -99,12 +124,38 @@ class KeybindModule {
             if wasEnabled && wasHolding && this.Context.IsActive() {
                 this.State.PhysicalLButtonDown := true
                 this.State.LastPhysicalDownTick := A_TickCount - this.Inventory.Configuration.Autoclicker.HoldThresholdMs
-            } else if !GetKeyState("LButton", "P") {
+            } else if !this.IsKeyHeld("LButton") {
                 this.State.PhysicalLButtonDown := false
                 this.State.LastPhysicalDownTick := 0
             }
         }
     }
+
+    SendAbilityWhileAutoclicking(target, modifier) {
+        this.ReleasePendingAbilityKey()
+        this.AbilitySelection.Select(target)
+        prefix := modifier != "" ? "{" modifier " up}" : ""
+        this.PendingAbilityKey := target
+        this.SendAbilityKey(prefix "{" target " down}")
+        this.SetAbilityKeyReleaseTimer(-KeybindModule.GameKeyPressMs)
+    }
+
+    ReleasePendingAbilityKey(*) {
+        key := this.PendingAbilityKey
+        if key = ""
+            return
+
+        this.SetAbilityKeyReleaseTimer(0)
+        this.PendingAbilityKey := ""
+        if !this.IsKeyHeld(key)
+            this.SendAbilityKey("{" key " up}")
+    }
+
+    SetAbilityKeyReleaseTimer(delay) => SetTimer(this.AbilityKeyReleaseCallback, delay)
+
+    IsKeyHeld(key) => GetKeyState(key, "P")
+
+    SendAbilityKey(keys) => SendEvent(keys)
 
     SendTarget(target, source) {
         if this.ShouldHoldRemap(source, target)
@@ -118,11 +169,11 @@ class KeybindModule {
             return true
         if this.State.TypingPaused || this.State.RemapBusy
             return true
-        if !this.IsAlt(source) && GetKeyState("Alt", "P")
+        if !this.IsAlt(source) && this.IsKeyHeld("Alt")
             return true
-        if !this.IsControl(source) && GetKeyState("Ctrl", "P")
+        if !this.IsControl(source) && this.IsKeyHeld("Ctrl")
             return true
-        if !this.IsShift(source) && GetKeyState("Shift", "P")
+        if !this.IsShift(source) && this.IsKeyHeld("Shift")
             return true
         return false
     }
@@ -143,7 +194,7 @@ class KeybindModule {
 
     SendGameKey(key) {
         SendEvent "{" key " down}"
-        Sleep 12
+        Sleep KeybindModule.GameKeyPressMs
         SendEvent "{" key " up}"
     }
 

@@ -27,6 +27,7 @@ public sealed class ConfigurationTests
         Assert.Equal(ManaOverlayConfiguration.DefaultNormalizedY, configuration.ManaOverlay.NormalizedY);
         Assert.Equal(5, configuration.Keybinds.Bindings.Count);
         Assert.True(configuration.BackwardsRun.Enabled);
+        Assert.False(configuration.BackwardsRun.RunBlockEnabled);
         Assert.Empty(configuration.BackwardsRun.ResetHotkey);
         Assert.Equal(BackwardsRunMode.MultiDirectional, configuration.BackwardsRun.Mode);
         Assert.True(configuration.GateMacro.Enabled);
@@ -100,6 +101,7 @@ public sealed class ConfigurationTests
         secondSlot.AutoclickerEnabled = false;
         configuration.Keybinds.Bindings.Add(new KeyBinding("Q", "6"));
         configuration.BackwardsRun.Enabled = false;
+        configuration.BackwardsRun.RunBlockEnabled = true;
         configuration.BackwardsRun.Mode = BackwardsRunMode.Legacy;
         configuration.BackwardsRun.ResetHotkey = "F8";
         configuration.GateMacro.Enabled = true;
@@ -115,6 +117,7 @@ public sealed class ConfigurationTests
         Assert.False(reloadedSlot.AutoclickerEnabled);
         Assert.Contains(reloaded.Keybinds.Bindings, binding => binding.Source == "Q" && binding.Target == "6");
         Assert.False(reloaded.BackwardsRun.Enabled);
+        Assert.True(reloaded.BackwardsRun.RunBlockEnabled);
         Assert.Equal(BackwardsRunMode.Legacy, reloaded.BackwardsRun.Mode);
         Assert.Equal("F8", reloaded.BackwardsRun.ResetHotkey);
         Assert.True(reloaded.GateMacro.Enabled);

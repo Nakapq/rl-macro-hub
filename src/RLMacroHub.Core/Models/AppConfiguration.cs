@@ -83,6 +83,7 @@ public sealed class AppConfiguration
 public sealed class BackwardsRunConfiguration
 {
     public bool Enabled { get; set; } = true;
+    public bool RunBlockEnabled { get; set; }
     public BackwardsRunMode Mode { get; set; } = BackwardsRunMode.MultiDirectional;
     public string ResetHotkey { get; set; } = string.Empty;
 

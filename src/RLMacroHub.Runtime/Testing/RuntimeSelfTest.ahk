@@ -5,7 +5,9 @@ class RuntimeSelfTest {
         state.PhysicalLButtonDown := true
         state.LastPhysicalDownTick := 100
         this.Assert(!state.BackwardsRunActive, "backwards-run HUD state should default off")
-        this.Assert(StatusOverlay.TotalHeight(39) = 58, "the running HUD row should sit directly below the 39-pixel autoclicker HUD")
+        this.Assert(!state.RunBlockActive && !state.ShiftLockActive, "Runblock and Shiftlock should default off")
+        this.Assert(StatusOverlay.TotalHeight(39) = 96, "the HUD should fit all three state rows below the autoclicker HUD")
+        this.TestShiftLock()
 
         this.Assert(
             RuntimePolicy.CanAutoClick(state, configuration.Autoclicker, true, true, false, 130),
@@ -47,6 +49,7 @@ class RuntimeSelfTest {
         this.Assert(!abilitySelection.Select("3"), "an enabled slot should not restart an already allowed autoclicker")
         this.Assert(!abilitySelection.Select("4"), "switching between enabled slots should be a backend no-op")
         this.Assert(state.SelectedAbilitySlot = "4", "selected slot identity should still update on a no-op")
+        this.TestContinuousAbilityRemaps()
         this.Assert(InputCoordinator.AbilityKeyFromHotkey("*~1") = "1", "ability key-down hotkeys should normalize")
         this.Assert(InputCoordinator.AbilityKeyFromHotkey("*~= Up") = "=", "ability key-up hotkeys should normalize")
         testGateMacro := RuntimeSelfTestGateMacro()
@@ -344,6 +347,80 @@ class RuntimeSelfTest {
         }
     }
 
+    static TestShiftLock() {
+        state := RuntimeState(false)
+        context := MultiDirectionalRunTestContext()
+        input := InputCoordinator(state, RuntimeConfiguration.CreateDefault(), context,
+            "", "", "", "", "", RuntimeSelfTestLogger())
+        leftShift := GetKeyVK("LShift")
+        rightShift := GetKeyVK("RShift")
+
+        input.OnShiftDown("", leftShift)
+        this.Assert(state.ShiftLockActive, "the first Shift press in Roblox should toggle Shiftlock on")
+        input.OnShiftDown("", leftShift)
+        this.Assert(state.ShiftLockActive, "Shift repeat should leave Shiftlock on")
+        context.Active := false
+        input.OnShiftUp("", leftShift)
+        input.OnShiftDown("", rightShift)
+        this.Assert(state.ShiftLockActive, "Shift outside Roblox should leave Shiftlock unchanged")
+        context.Active := true
+        input.OnShiftDown("", rightShift)
+        this.Assert(state.ShiftLockActive, "holding Shift while returning to Roblox should not toggle Shiftlock")
+        input.OnShiftUp("", rightShift)
+
+        state.TypingPaused := true
+        input.OnShiftDown("", leftShift)
+        this.Assert(state.ShiftLockActive, "Shift in chat should leave Shiftlock unchanged")
+        input.OnShiftUp("", leftShift)
+        state.TypingPaused := false
+        input.OnShiftDown("", rightShift)
+        this.Assert(!state.ShiftLockActive, "a fresh press of either Shift key in gameplay should toggle Shiftlock off")
+        input.OnShiftUp("", rightShift)
+        this.Assert(!state.ShiftLockActive, "releasing Shift should leave Shiftlock unchanged")
+    }
+
+    static TestContinuousAbilityRemaps() {
+        configuration := RuntimeConfiguration.CreateDefault()
+        configuration.AbilitySlots.AutoclickerEnabled["2"] := false
+        state := RuntimeState()
+        state.PhysicalLButtonDown := true
+        state.FastClickLoopRunning := true
+        state.LastPhysicalDownTick := 100
+        autoclicker := RuntimeSelfTestAutoclicker(configuration.Autoclicker)
+        logger := RuntimeSelfTestLogger()
+        selection := AbilitySelectionController(state, configuration.AbilitySlots,
+            RuntimeSelfTestContext(), autoclicker, logger)
+        keybinds := RuntimeSelfTestKeybinds(state, configuration.Keybinds,
+            RuntimeSelfTestActiveContext(), { Configuration: configuration }, selection, logger)
+
+        selection.Select("1")
+        keybinds.Handle({ Source: "x", Target: "0" })
+        this.Assert(keybinds.SentKeys[1] = "{0 down}" && keybinds.ReleaseDelay = -KeybindModule.GameKeyPressMs,
+            "an enabled remap should send the key down and schedule its release")
+        keybinds.Handle({ Source: "z", Target: "9" })
+        this.Assert(keybinds.SentKeys[2] = "{0 up}" && keybinds.SentKeys[3] = "{9 down}",
+            "switching rapidly should release the prior ability key before pressing the next one")
+        keybinds.AbilityKeyReleaseCallback.Call()
+        this.Assert(keybinds.SentKeys[4] = "{9 up}" && keybinds.ReleaseDelay = 0,
+            "the timer should release the selected key once")
+        this.Assert(state.SelectedAbilitySlot = "9" && state.LastPhysicalDownTick = 100
+            && state.FastClickLoopRunning && state.AbilityAutoclickEnabled && !state.RemapBusy,
+            "allowed remaps should preserve the running loop and physical hold time")
+        this.Assert(autoclicker.StartCount = 0 && autoclicker.HardStopCount = 0,
+            "allowed remaps should neither stop nor restart the click loop")
+
+        keybinds.Handle({ Source: "x", Target: "0" })
+        keybinds.HeldKeys["0"] := true
+        keybinds.AbilityKeyReleaseCallback.Call()
+        this.Assert(keybinds.SentKeys.Length = 5 && keybinds.PendingAbilityKey = "",
+            "a physically held ability key should keep its native release")
+
+        keybinds.Handle({ Source: "c", Target: "2" })
+        this.Assert(keybinds.SentKeys[6] = "ordinary 2" && !state.AbilityAutoclickEnabled
+            && autoclicker.HardStopCount = 1 && !state.RemapBusy,
+            "remapping to an ability on HOLD should keep the ordinary pause behavior")
+    }
+
     static Assert(condition, message) {
         if !condition
             throw Error("Self-test failed: " message)
@@ -397,6 +474,30 @@ class RuntimeSelfTestBackwardsRunCancellation {
 class RuntimeSelfTestLogger {
     Info(*) {
     }
+
+    Error(message) => RuntimeSelfTest.Assert(false, message)
+}
+
+class RuntimeSelfTestKeybinds extends KeybindModule {
+    HeldKeys := Map("LButton", true)
+    SentKeys := []
+    ReleaseDelay := 0
+
+    IsKeyHeld(key) => this.HeldKeys.Get(key, false)
+
+    SetAbilityKeyReleaseTimer(delay) => this.ReleaseDelay := delay
+
+    SendAbilityKey(keys) {
+        RuntimeSelfTest.Assert(RuntimePolicy.CanAutoClick(this.State,
+            this.Inventory.Configuration.Autoclicker, true, true, false, 130),
+            "autoclick should be eligible throughout allowed remap output")
+        this.SentKeys.Push(keys)
+    }
+
+    SendGameKey(key) {
+        RuntimeSelfTest.Assert(this.State.RemapBusy, "ordinary remaps should keep the existing remap lock")
+        this.SentKeys.Push("ordinary " key)
+    }
 }
 
 ; Capture input instead of injecting keys into the user's foreground app.
@@ -433,8 +534,8 @@ class RuntimeSelfTestDashRun extends BackwardsRunModule {
         this.NormalCancelCalled := true
     }
 
-    ScheduleWalkingResume(skipS := false) {
-        this.WalkingResumeSkipS := skipS
-        this.ResumeScheduled := true
+    SetWalkingResumeTimer(delay) {
+        if delay
+            this.ResumeScheduled := true
     }
 }

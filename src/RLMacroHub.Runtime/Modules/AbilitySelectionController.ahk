@@ -7,23 +7,16 @@ class AbilitySelectionController {
         this.Logger := logger
     }
 
+    CanKeepAutoclicking(slot) => this.State.AbilityAutoclickEnabled
+        && this.Configuration.AutoclickerEnabled.Get(slot, false)
+
     Select(slot) {
         if !RuntimeConfiguration.IsAbilitySlot(slot)
             return false
 
         state := this.State
-        desiredEnabled := this.Configuration.AutoclickerEnabled[slot]
-        if !desiredEnabled
-            && !state.AbilityAutoclickEnabled
-            && state.SelectedAbilitySlot = slot {
-            state.SelectedAbilitySlot := ""
-            state.AbilityAutoclickEnabled := true
-            this.Logger.Info("Ability slot " slot " was unequipped; autoclicking is allowed.")
-            this.ResumeHeldClickIfEligible()
-            return true
-        }
-
-        state.SelectedAbilitySlot := slot
+        state.SelectedAbilitySlot := state.SelectedAbilitySlot = slot ? "" : slot
+        desiredEnabled := state.SelectedAbilitySlot = "" || this.Configuration.AutoclickerEnabled[slot]
         if state.AbilityAutoclickEnabled = desiredEnabled
             return false
 
@@ -34,7 +27,10 @@ class AbilitySelectionController {
             return true
         }
 
-        this.Logger.Info("Ability slot " slot " allowed autoclicking.")
+        if state.SelectedAbilitySlot = ""
+            this.Logger.Info("Ability slot " slot " was unequipped; autoclicking is allowed.")
+        else
+            this.Logger.Info("Ability slot " slot " allowed autoclicking.")
         this.ResumeHeldClickIfEligible()
         return true
     }

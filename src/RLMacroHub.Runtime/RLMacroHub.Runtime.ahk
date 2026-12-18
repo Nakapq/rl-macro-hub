@@ -2,6 +2,7 @@
 #SingleInstance Force
 #Include "Configuration\RuntimeConfiguration.ahk"
 #Include "Infrastructure\RuntimeLogger.ahk"
+#Include "Infrastructure\MovementTrace.ahk"
 #Include "Infrastructure\HighResolutionWaiter.ahk"
 #Include "Infrastructure\TimerResolutionLease.ahk"
 #Include "Shared\RuntimeState.ahk"
@@ -73,6 +74,7 @@ class MacroRuntime {
         this.Autoclicker := AutoclickerModule(this.State, this.Configuration.Autoclicker, this.Context, this.InventoryPanel, this.Logger)
         this.AbilitySelection := AbilitySelectionController(this.State, this.Configuration.AbilitySlots, this.Context, this.Autoclicker, this.Logger)
         this.BackwardsRun := BackwardsRunModule(this.State, this.Configuration.BackwardsRun, this.Context, this.Logger)
+        this.MovementTrace := MovementTrace(this.BackwardsRun, baseDirectory "\movement-trace.log", this.Logger)
         this.GateMacro := GateMacroModule(this.State, this.Configuration.GateMacro, this.Context, this.Logger)
         this.Inventory.AttachAutoclicker(this.Autoclicker)
         this.Input := InputCoordinator(this.State, this.Configuration, this.Context, this.Inventory, this.AbilitySelection, this.GateMacro, this.Autoclicker, this.BackwardsRun, this.Logger)
@@ -93,9 +95,16 @@ class MacroRuntime {
         this.Started := true
         this.TimerResolution.Acquire()
         this.GateMacro.Start()
-        this.Input.Register()
         this.BackwardsRun.Register()
+        this.Input.Register()
         this.Keybinds.Register()
+        if this.BackwardsRun.IsRunBlockEnabled() {
+            ; Route F once and use its existing action when Runblock is inactive.
+            fallback := this.Input.ToggleHotkey = "$*f"
+                ? this.Input.ToggleCallback
+                : this.Keybinds.GetRegisteredCallback("$*f")
+            this.BackwardsRun.RegisterRunBlock(fallback)
+        }
         this.Overlay.Create()
         this.ManaOverlay.Create()
         this.InventoryPanelOverlay.Create()
@@ -111,14 +120,27 @@ class MacroRuntime {
         A_TrayMenu.Delete()
         A_TrayMenu.Add("Reload runtime", (*) => Reload())
         A_TrayMenu.Add()
+        A_TrayMenu.Add("Trace movement keys (Ctrl+Alt+F11 saves)", ObjBindMethod(this, "ToggleMovementTrace"))
+        A_TrayMenu.Add("Open movement trace", ObjBindMethod(this.MovementTrace, "OpenReport"))
+        A_TrayMenu.Add()
         A_TrayMenu.Add("Exit RL Macro Runtime", (*) => ExitApp())
         A_TrayMenu.Default := "Reload runtime"
         A_TrayMenu.ClickCount := 1
         A_IconTip := "RL Macro Hub Runtime"
     }
 
+    ToggleMovementTrace(itemName, *) {
+        if this.MovementTrace.Enabled {
+            this.MovementTrace.Stop()
+            A_TrayMenu.Uncheck(itemName)
+        } else if this.MovementTrace.Start() {
+            A_TrayMenu.Check(itemName)
+        }
+    }
+
     TickOverlays(*) {
         this.BackwardsRun.Tick()
+        this.MovementTrace.Sample()
         this.GateMacro.Tick()
         this.Overlay.Tick()
         this.ManaOverlay.Tick()
@@ -136,6 +158,7 @@ class MacroRuntime {
         try SetTimer this.CpsTimer, 0
         try SetTimer this.OverlayTimer, 0
         try this.BackwardsRun.Unregister()
+        try this.MovementTrace.Stop()
         try this.Keybinds.Unregister()
         try this.Input.Unregister()
         try this.GateMacro.Dispose()

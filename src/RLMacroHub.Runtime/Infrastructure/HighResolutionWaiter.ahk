@@ -1,6 +1,7 @@
 class HighResolutionWaiter {
     static TimerAllAccess := 0x1F0003
     static HighResolutionFlag := 0x2
+    static AllInputWakeMask := 0x1FFF ; QS_ALLINPUT
 
     __New(logger := "") {
         this.Logger := logger
@@ -56,9 +57,22 @@ class HighResolutionWaiter {
             return
         }
 
-        waitResult := DllCall("WaitForSingleObject", "Ptr", this.Handle, "UInt", 0xFFFFFFFF, "UInt")
-        if waitResult != 0
+        timerHandle := this.Handle
+        waitResult := DllCall(
+            "MsgWaitForMultipleObjectsEx",
+            "UInt", 1,
+            "Ptr*", &timerHandle,
+            "UInt", 0xFFFFFFFF,
+            "UInt", HighResolutionWaiter.AllInputWakeMask,
+            "UInt", 0,
+            "UInt")
+        if waitResult = 1 {
+            ; Let AutoHotkey handle the message before checking the click deadline again.
+            Sleep -1
+        } else if waitResult != 0 {
             this.LogFailure("The precision timer wait failed with result " waitResult ".")
+            Sleep 0
+        }
     }
 
     Dispose() {

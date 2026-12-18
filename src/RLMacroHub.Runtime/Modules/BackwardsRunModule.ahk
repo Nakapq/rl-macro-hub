@@ -27,8 +27,10 @@ class BackwardsRunModule {
 
         this.ForwardUpHotkeyName := "$*~w Up"
         this.ForwardUpCallback := ObjBindMethod(this, "OnWUp")
+        this.RunBlockRegistered := false
+        this.BlockKeyRoute := ""
         this.WalkingResumeCallback := ObjBindMethod(this, "ResumeWalkingMovement")
-        this.WalkingResumeSkipS := false
+        this.WalkingResumeKeys := Map()
         this.RegisteredKeys := []
         this.ForwardUpRegistered := false
         this.Activated := false
@@ -50,10 +52,8 @@ class BackwardsRunModule {
     Register() {
         if !this.Configuration.Enabled
             return
-
-        keysToRegister := this.Configuration.Mode = "MultiDirectional"
-            ? this.DirectionKeys
-            : ["s"]
+        tracksW := this.TracksDirectionalW()
+        keysToRegister := tracksW ? this.DirectionKeys : ["s"]
         HotIfWinActive RobloxContext.WindowSelector
         for key in keysToRegister {
             try {
@@ -67,7 +67,7 @@ class BackwardsRunModule {
             }
         }
 
-        if this.Configuration.Mode = "Legacy" {
+        if !tracksW {
             try {
                 Hotkey this.ForwardUpHotkeyName, this.ForwardUpCallback, "On"
                 this.ForwardUpRegistered := true
@@ -78,7 +78,34 @@ class BackwardsRunModule {
         HotIfWinActive
     }
 
+    RegisterRunBlock(fallback) {
+        try {
+            ; Always pass the real F-up through, even if Roblox loses focus.
+            Hotkey "$*~f Up", ObjBindMethod(this, "OnRunBlockKeyUp"), "On"
+            ; A window-only hotkey lets the input hook dispatch without asking
+            ; the runtime to evaluate a script condition on every F repeat.
+            HotIfWinActive RobloxContext.WindowSelector
+            Hotkey "$*f", ObjBindMethod(this, "OnRunBlockKeyDown", fallback), "On"
+            this.RunBlockRegistered := true
+        } catch as error {
+            HotIf
+            try Hotkey "$*~f Up", "Off"
+            this.Logger.Error("Could not register run block: " error.Message)
+        } finally {
+            HotIfWinActive
+        }
+    }
+
     Unregister() {
+        if this.RunBlockRegistered {
+            HotIfWinActive RobloxContext.WindowSelector
+            try Hotkey "$*f", "Off"
+            HotIfWinActive
+            try Hotkey "$*~f Up", "Off"
+            this.RunBlockRegistered := false
+            this.OnRunBlockKeyUp()
+        }
+
         HotIfWinActive RobloxContext.WindowSelector
         for key in this.RegisteredKeys {
             try Hotkey this.DownHotkeyNames[key], "Off"
@@ -94,20 +121,23 @@ class BackwardsRunModule {
             try SetTimer this.TapResetCallbacks[key], 0
             this.KeyPressed[key] := false
         }
-        try SetTimer this.WalkingResumeCallback, 0
+        try this.CancelWalkingResume()
         this.ResetTaps()
         this.LegacyStarted := false
         this.ReleaseOutputs()
     }
 
     Tick() {
+        if this.State.RunBlockActive && (!this.IsRunBlockEnabled() || !this.IsBlockKeyDown(true))
+            this.State.RunBlockActive := false
+
         ; Stop before reconciling directions: a missed release must not trigger
         ; a fresh arrow-down after focus loss, chat, or disablement.
         if !this.Context.IsActive()
             || !this.Configuration.Enabled
             || !this.State.Enabled
             || this.State.TypingPaused {
-            try SetTimer this.WalkingResumeCallback, 0
+            try this.CancelWalkingResume()
             this.ResetTaps()
             this.LegacyStarted := false
             this.ReleaseOutputs()
@@ -127,8 +157,10 @@ class BackwardsRunModule {
 
             if !this.IsDirectionHeld("s") {
                 this.KeyPressed["s"] := false
-                if this.Activated
+                if this.Activated {
+                    this.State.TraceMovement("maintenance observed legacy s release")
                     this.CompleteLegacyActivation()
+                }
             }
         } else {
             this.MaintainMultiDirectionalSession()
@@ -139,6 +171,7 @@ class BackwardsRunModule {
         if this.KeyPressed[key] || this.Restarting
             return
 
+        this.State.TraceMovement("direction down " key)
         if this.Configuration.Mode = "MultiDirectional" {
             ; The current press is already physically down. Check the previous
             ; tracked keys before including it, rather than waiting for Tick.
@@ -153,7 +186,7 @@ class BackwardsRunModule {
             }
             for direction in this.DirectionKeys {
                 if this.KeyPressed[direction] && !this.IsDirectionHeld(direction)
-                    this.OnDirectionUp(direction)
+                    this.OnDirectionUp(direction, "new key-down reconciliation")
             }
         }
         this.KeyPressed[key] := true
@@ -224,8 +257,11 @@ class BackwardsRunModule {
         this.ActivateLegacy()
     }
 
-    OnDirectionUp(key, *) {
+    OnDirectionUp(key, source := "hotkey") {
+        this.State.TraceMovement("direction up " key " via " source)
         this.KeyPressed[key] := false
+        if this.WalkingResumeKeys.Has(key)
+            this.WalkingResumeKeys.Delete(key)
         directionsRemainHeld := false
         if this.Configuration.Mode = "MultiDirectional" && this.Activated
             directionsRemainHeld := this.HasHeldDirection()
@@ -242,6 +278,7 @@ class BackwardsRunModule {
                 ; changes from the released physical key to the session, which
                 ; will emit the matching W-up when the final WASD key is released.
                 this.SyntheticWHeld := true
+                this.State.TraceMovement("w hold transferred to the active run")
             } else if wPressWasForwarded {
                 try this.SendMovementInput("{Blind}{w up}")
             }
@@ -265,6 +302,7 @@ class BackwardsRunModule {
                 ; so its eventual key-up is forwarded exactly once.
                 this.SyntheticWHeld := false
                 this.WPressForwarded := true
+                this.State.TraceMovement("w hold transferred back to the physical key")
             }
 
             if !directionsRemainHeld {
@@ -303,19 +341,113 @@ class BackwardsRunModule {
     }
 
     OnWUp(*) {
-        if this.Configuration.Mode = "Legacy" {
+        if this.Configuration.Enabled && this.Configuration.Mode = "Legacy" {
+            this.State.TraceMovement("legacy w up hotkey")
             this.LegacyStarted := false
             this.ReleaseOutputs()
         }
     }
 
+    IsRunBlockEnabled() => this.Configuration.RunBlockEnabled && this.Configuration.Enabled
+
+    CanRunBlock() => this.IsRunBlockEnabled()
+        && this.State.BackwardsRunActive
+        && this.State.Enabled && !this.State.TypingPaused && !this.State.RemapBusy
+        && this.Context.IsActive()
+        && (this.TracksDirectionalW()
+            ? (this.WPressForwarded || this.SyntheticWHeld) && this.HasHeldDirection()
+            : this.IsDirectionHeld("w") && this.IsDirectionHeld("s"))
+
+    TracksDirectionalW() => this.Configuration.Mode = "MultiDirectional"
+
+    OnRunBlockKeyDown(fallback, *) {
+        if this.BlockKeyRoute = "run block"
+            return
+        if this.BlockKeyRoute = "" && !this.IsBlockKeyDown() && this.CanRunBlock() {
+            this.BlockKeyRoute := "run block"
+            this.OnRunBlock()
+            return
+        }
+
+        ; A press that began outside a run keeps its original route until F-up.
+        this.BlockKeyRoute := "normal"
+        if IsObject(fallback) {
+            fallback.Call()
+        } else {
+            SendEvent "{Blind}{f down}"
+            if !this.IsBlockKeyDown(true)
+                SendEvent "{Blind}{f up}"
+        }
+    }
+
+    OnRunBlockKeyUp(*) {
+        this.BlockKeyRoute := ""
+        this.State.RunBlockActive := false
+    }
+
+    OnRunBlock(*) {
+        this.State.TraceMovement("run block started")
+        finishBlock := this.CanRunBlock()
+        if finishBlock {
+            this.SendMovementInput("{Blind}{w up}{w}")
+            this.WaitAfterRunBlockTap()
+            if this.TracksDirectionalW() && this.CanRunBlock()
+                this.MaintainMultiDirectionalSession()
+            finishBlock := this.CanRunBlock()
+        }
+        if finishBlock
+            this.FinishRunBlock()
+        else
+            this.SendMovementInput("{Blind}{f down}")
+        fHeld := this.IsBlockKeyDown(true)
+        this.State.RunBlockActive := finishBlock && this.State.BackwardsRunActive && fHeld
+        if !fHeld
+            this.SendMovementInput("{Blind}{f up}")
+        if finishBlock && !this.TracksDirectionalW() && !this.IsDirectionHeld("w")
+            this.SendMovementInput("{Blind}{w up}")
+    }
+
+    FinishRunBlock() {
+        blockInput := "{Blind}{w up}{f down}{w down}"
+        if this.ActiveDirection = "w" {
+            this.SendMovementInput(blockInput)
+            return
+        }
+
+        ; W can send the run forward again. Tap Up to reestablish neutral,
+        ; then reapply the held direction in the same input batch.
+        arrow := this.TracksDirectionalW() ? this.ArrowHeld : (this.DownHeld ? "Down" : "")
+        releaseMovement := arrow != "" ? "{" arrow " up}" : ""
+        restoreMovement := arrow != "" ? "{" arrow " down}" : ""
+        lateralKeys := []
+        for key in ["a", "d"] {
+            if key != this.SuppressedDirection && this.IsDirectionHeld(key) {
+                lateralKeys.Push(key)
+                releaseMovement .= "{" key " up}"
+                restoreMovement .= "{" key " down}"
+            }
+        }
+        this.SendMovementInput(blockInput releaseMovement "{Up}" restoreMovement)
+
+        for key in lateralKeys {
+            if !this.IsDirectionHeld(key)
+                this.SendMovementInput("{Blind}{" key " up}")
+        }
+    }
+
+    WaitAfterRunBlockTap() => DllCall("Sleep", "UInt", 10)
+
+    IsBlockKeyDown(physical := false) => physical ? GetKeyState("f", "P") : GetKeyState("f")
+
     ResetRun(*) {
-        if this.Configuration.Mode != "MultiDirectional"
+        if this.State.RunBlockActive
+            || this.Configuration.Mode != "MultiDirectional"
             || !this.Configuration.Enabled || !this.State.Enabled
             || !this.Context.IsActive() || this.State.TypingPaused
             return
         Critical "On"
         try {
+            this.State.TraceMovement("run reset hotkey")
             this.CancelWalkingResume()
             this.ResetTaps()
             this.LegacyStarted := false
@@ -328,8 +460,9 @@ class BackwardsRunModule {
     }
 
     TryRecoverDirection(key) {
-        if !BackwardsRunModule.CanActivate(this.State, this.Configuration,
-            this.Context.IsActive(), false, false) {
+        if this.State.RunBlockActive
+            || !BackwardsRunModule.CanActivate(this.State, this.Configuration,
+                this.Context.IsActive(), false, false) {
             this.RecoveryDirection := ""
             return
         }
@@ -346,20 +479,27 @@ class BackwardsRunModule {
     CurrentTick() => A_TickCount
 
     CancelWalkingResume() {
-        SetTimer this.WalkingResumeCallback, 0
-        this.WalkingResumeSkipS := false
+        if this.WalkingResumeKeys.Count
+            this.State.TraceMovement("walking resume canceled")
+        this.SetWalkingResumeTimer(0)
+        this.WalkingResumeKeys.Clear()
     }
 
     OnRunCancel(skipS := false, *) {
-        if this.Configuration.Mode != "MultiDirectional"
+        if this.State.RunBlockActive || this.Configuration.Mode != "MultiDirectional"
             return
+        if !this.Activated {
+            this.ResetTaps()
+            return
+        }
 
         this.ResetToWalkingState()
         this.ScheduleWalkingResume(skipS)
     }
 
     PrepareDash() {
-        if this.Configuration.Mode != "MultiDirectional"
+        if this.State.RunBlockActive
+            || this.Configuration.Mode != "MultiDirectional"
             || !this.Activated
             return ""
 
@@ -390,12 +530,30 @@ class BackwardsRunModule {
 
     IsDirectionHeld(key) => GetKeyState(key, "P")
 
-    SendMovementInput(keys) => SendInput(keys)
+    SendMovementInput(keys) {
+        ; Restoring a held Shift after a send can trigger Roblox's Shiftlock again.
+        if SubStr(keys, 1, 7) != "{Blind}"
+            keys := "{Blind!^#}" keys
+        if IsObject(this.State.MovementTrace)
+            this.State.TraceMovement("send " keys " focus=" this.Context.IsActive())
+        try SendInput keys
+        catch as error {
+            this.State.TraceMovement("send failed " keys ": " error.Message)
+            throw error
+        }
+    }
 
     ScheduleWalkingResume(skipS := false) {
-        this.WalkingResumeSkipS := skipS
-        SetTimer this.WalkingResumeCallback, -BackwardsRunModule.WalkingResumeDelayMs
+        this.WalkingResumeKeys.Clear()
+        for key in this.DirectionKeys {
+            if (key != "s" || !skipS) && this.IsDirectionHeld(key)
+                this.WalkingResumeKeys[key] := true
+        }
+        this.State.TraceMovement("walking resume scheduled for " this.WalkingResumeKeys.Count " key(s)")
+        this.SetWalkingResumeTimer(-BackwardsRunModule.WalkingResumeDelayMs)
     }
+
+    SetWalkingResumeTimer(delay) => SetTimer(this.WalkingResumeCallback, delay)
 
     ResetToWalkingState() {
         walkingArrowDirection := ""
@@ -415,6 +573,9 @@ class BackwardsRunModule {
     }
 
     ResumeWalkingMovement(*) {
+        pendingKeys := this.WalkingResumeKeys
+        this.WalkingResumeKeys := Map()
+        this.State.TraceMovement("walking resume fired with " pendingKeys.Count " key(s)")
         if this.Activated
             return
         if !this.Configuration.Enabled
@@ -424,9 +585,7 @@ class BackwardsRunModule {
             return
 
         for key in this.DirectionKeys {
-            if key = "s" && this.WalkingResumeSkipS
-                continue
-            if !this.IsDirectionHeld(key)
+            if !pendingKeys.Has(key) || !this.IsDirectionHeld(key)
                 continue
 
             try this.SendMovementInput("{Blind}{" key " down}")
@@ -436,6 +595,7 @@ class BackwardsRunModule {
     }
 
     ActivateLegacy() {
+        this.State.TraceMovement("legacy run activated")
         this.SetActivated(true)
         this.ActiveDirection := "s"
         try {
@@ -462,6 +622,7 @@ class BackwardsRunModule {
         Critical "On"
         this.Restarting := true
         try {
+            this.State.TraceMovement("multi-directional run " (restart ? "restarted " : "activated ") direction)
             this.CancelWalkingResume()
             this.ReleaseOutputs()
             this.ResetTaps()
@@ -510,7 +671,7 @@ class BackwardsRunModule {
             ; Recover the full ownership/arrow transition when a key-up event
             ; was missed, including walking arrows retained after cancellation.
             if this.KeyPressed[key] && !this.IsDirectionHeld(key)
-                this.OnDirectionUp(key)
+                this.OnDirectionUp(key, "maintenance")
         }
 
         if !this.Activated
@@ -614,6 +775,12 @@ class BackwardsRunModule {
     }
 
     ReleaseOutputs(preservePhysicalMovement := false, preserveDirectionalArrow := false) {
+        if this.Activated || this.SyntheticWHeld || this.ArrowHeld != ""
+            || this.SuppressedDirection != "" || this.UpHeld || this.DownHeld {
+            this.State.TraceMovement("cleanup preservePhysical=" preservePhysicalMovement
+                " preserveArrow=" preserveDirectionalArrow " syntheticW=" this.SyntheticWHeld
+                " arrow=[" this.ArrowHeld "] suppressed=[" this.SuppressedDirection "]")
+        }
         this.RecoveryDirection := ""
         this.RecoveryTapTick := 0
         this.SetActivated(false)
@@ -647,6 +814,7 @@ class BackwardsRunModule {
                 ; G has already returned Roblox to walking. Keep the existing
                 ; logical W-down and let the physical W-up release it normally.
                 this.WPressForwarded := true
+                this.State.TraceMovement("cleanup handed w back to the physical key")
             } else {
                 try this.SendMovementInput("{w up}")
             }
@@ -658,6 +826,8 @@ class BackwardsRunModule {
     SetActivated(activated) {
         this.Activated := activated
         this.State.BackwardsRunActive := activated
+        if !activated
+            this.State.RunBlockActive := false
     }
 
     ResetTaps() {

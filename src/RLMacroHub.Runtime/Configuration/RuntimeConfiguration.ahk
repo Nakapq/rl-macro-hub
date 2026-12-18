@@ -52,6 +52,7 @@ class RuntimeConfiguration {
             },
             BackwardsRun: {
                 Enabled: true,
+                RunBlockEnabled: false,
                 Mode: "MultiDirectional",
                 ResetHotkey: ""
             },
@@ -174,6 +175,7 @@ class RuntimeConfiguration {
             }
 
             configuration.BackwardsRun.Enabled := this.ReadBoolean(path, "BackwardsRun", "Enabled", true)
+            configuration.BackwardsRun.RunBlockEnabled := this.ReadBoolean(path, "BackwardsRun", "RunBlockEnabled", false)
             backwardsRunMode := StrLower(this.ReadRequired(path, "BackwardsRun", "Mode", "MultiDirectional"))
             if backwardsRunMode = "multidirectional" || backwardsRunMode = "doubletap" {
                 configuration.BackwardsRun.Mode := "MultiDirectional"

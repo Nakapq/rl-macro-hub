@@ -14,5 +14,14 @@ class RuntimeState {
         this.CpsSampleTick := A_TickCount
         this.CurrentCps := 0
         this.BackwardsRunActive := false
+        this.RunBlockActive := false
+        this.ShiftLockActive := false
+        this.MovementTrace := ""
+    }
+
+    TraceMovement(event) {
+        trace := this.MovementTrace
+        if IsObject(trace)
+            trace.Record(event)
     }
 }

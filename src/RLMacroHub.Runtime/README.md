@@ -20,7 +20,15 @@ The QPC scheduler preserves the legacy no-catch-up-burst rule. C# remains respon
 
 The compact status HUD is 56 pixels wide by default and is aligned beneath the Roblox Menu button in the supplied 1920 × 1080 reference. Its internal rows and text widths derive from runtime configuration rather than assuming the former 94-pixel width.
 
+The HUD's Block and Lock indicators start off whenever the runtime launches or reloads. Block turns on when Run Block executes on an `F` press during an active run. Releasing `F` or ending the run clears it. Lock tracks Shiftlock from physical Shift presses during Roblox gameplay, with each new press toggling it.
+
 The scheduler uses a reusable Windows high-resolution waitable timer rather than `Sleep 1`; on the development machine the latter only woke about 65 times per second. This keeps 120 CPS scheduling accurate without a busy spin.
+
+## Movement diagnostics
+
+Choose **Trace movement keys (Ctrl+Alt+F11 saves)** from the RL Macro Hub runtime tray icon before reproducing a stuck movement key. If it happens, press **Ctrl+Alt+F11** with Roblox focused, before pressing any movement keys. The recorder also saves automatically when the runtime or Windows still reports a movement hold on two consecutive checks after all tracked physical keys are up.
+
+Choose **Open movement trace** from the same tray menu to read the latest capture. The runtime writes `movement-trace.log` beside `runtime.log`, normally under `%LOCALAPPDATA%\RLMacroHub\runtime\modern`. Each capture contains up to 512 recent events, including WASD and arrow key states while Roblox is focused, attempted movement output, run ownership, and cleanup. A manual capture also records cases where Roblox appears to keep moving after Windows shows all keys up.
 
 ## Standalone validation
 

@@ -20,6 +20,7 @@ public sealed class RuntimeIniAdapterTests
         configuration.GateMacro.Enabled = true;
         configuration.GateMacro.Mappings = [new GateLocationMapping("d5", "desert 5")];
         configuration.BackwardsRun.Enabled = false;
+        configuration.BackwardsRun.RunBlockEnabled = true;
         configuration.BackwardsRun.Mode = BackwardsRunMode.MultiDirectional;
         configuration.BackwardsRun.ResetHotkey = "F9";
 
@@ -47,6 +48,7 @@ public sealed class RuntimeIniAdapterTests
         Assert.Contains("Binding13_Target=Numpad7", ini, StringComparison.Ordinal);
         Assert.Contains("[BackwardsRun]", ini, StringComparison.Ordinal);
         Assert.Contains("[BackwardsRun]\r\nEnabled=0", ini, StringComparison.Ordinal);
+        Assert.Contains("RunBlockEnabled=1", ini, StringComparison.Ordinal);
         Assert.Contains("Mode=MultiDirectional", ini, StringComparison.Ordinal);
         Assert.Contains("ResetHotkey=F9", ini, StringComparison.Ordinal);
         Assert.Contains("[GateMacro]", ini, StringComparison.Ordinal);

@@ -12,6 +12,8 @@ class InputCoordinator {
         this.RegisteredHotkeys := []
         this.RunCancelHotkeyNames := ["$*~v", "$*~g"]
         this.AbilityKeysDown := Map()
+        this.ShiftKeysDown := Map()
+        this.ShiftObserver := ""
         this.ToggleHotkey := ""
         this.ChatStartCallback := ObjBindMethod(this, "OnChatStart")
         this.ChatEndCallback := ObjBindMethod(this, "OnChatEnd")
@@ -20,7 +22,7 @@ class InputCoordinator {
         this.LeftDownCallback := ObjBindMethod(this, "OnPhysicalLeftDown")
         this.LeftUpCallback := ObjBindMethod(this, "OnPhysicalLeftUp")
         this.RunCancelCallback := ObjBindMethod(this, "OnRunCancelInput")
-        this.MouseRunCancelCallback := ObjBindMethod(this, "OnMouseRunCancelInput")
+        this.MouseRunCancelCallback := ObjBindMethod(this, "OnMouseRunCancelInput", "RButton")
         this.RunResetCallback := ObjBindMethod(this, "OnRunReset")
         this.DashDownCallback := ObjBindMethod(this, "OnDashDown")
         this.DashUpCallback := ObjBindMethod(this, "OnDashUp")
@@ -56,6 +58,7 @@ class InputCoordinator {
         this.ToggleHotkey := "$*" this.Configuration.General.ToggleHotkey
         this.RegisterOne(this.ToggleHotkey, this.ToggleCallback)
         HotIfWinActive
+        this.StartShiftObserver()
     }
 
     RegisterOne(hotkeyName, callback) {
@@ -75,8 +78,42 @@ class InputCoordinator {
         HotIfWinActive
         this.RegisteredHotkeys := []
         this.AbilityKeysDown := Map()
+        if IsObject(this.ShiftObserver) {
+            this.ShiftObserver.Stop()
+            this.ShiftObserver := ""
+        }
+        this.ShiftKeysDown.Clear()
+        this.State.ShiftLockActive := false
         this.GateMacro.CancelCapture()
     }
+
+    StartShiftObserver() {
+        try {
+            ; Observe only the two Shift keys without replacing any hotkeys or collecting text.
+            observer := InputHook("V L0 I1")
+            observer.KeyOpt("{All}", "I")
+            observer.KeyOpt("{LShift}{RShift}", "N")
+            observer.OnKeyDown := ObjBindMethod(this, "OnShiftDown")
+            observer.OnKeyUp := ObjBindMethod(this, "OnShiftUp")
+            for key in ["LShift", "RShift"]
+                this.ShiftKeysDown[GetKeyVK(key)] := GetKeyState(key, "P")
+            observer.Start()
+            this.ShiftObserver := observer
+        } catch as error {
+            this.Logger.Error("Shiftlock observer could not start: " error.Message)
+        }
+    }
+
+    OnShiftDown(_, key, *) {
+        if this.ShiftKeysDown.Get(key, false)
+            return
+
+        this.ShiftKeysDown[key] := true
+        if this.Context.IsActive() && !this.State.TypingPaused
+            this.State.ShiftLockActive := !this.State.ShiftLockActive
+    }
+
+    OnShiftUp(_, key, *) => this.ShiftKeysDown[key] := false
 
     OnChatStart(*) {
         this.State.TypingPaused := true
@@ -107,7 +144,7 @@ class InputCoordinator {
         ; into ordinary gameplay even if Roblox never exposes the focus change.
         this.GateMacro.CancelCapture()
         this.State.TypingPaused := false
-        this.OnMouseRunCancelInput()
+        this.OnMouseRunCancelInput("LButton")
         this.State.PhysicalLButtonDown := true
         this.State.LastPhysicalDownTick := A_TickCount
         this.Autoclicker.Start()
@@ -119,18 +156,23 @@ class InputCoordinator {
         this.Autoclicker.HardStop()
     }
 
-    OnMouseRunCancelInput(*) {
+    OnMouseRunCancelInput(source, *) {
+        if source = "RButton" && !this.State.ShiftLockActive && this.State.SelectedAbilitySlot = ""
+            return
+
         ; M1 and M2 preserve the run while the ability policy shows HOLD.
         if this.State.AbilityAutoclickEnabled
-            this.OnRunCancelInput()
+            this.OnRunCancelInput(source)
     }
 
     OnRunReset(*) => this.BackwardsRun.ResetRun()
 
-    OnRunCancelInput(*) {
+    OnRunCancelInput(source := "cancel") {
         if this.Configuration.BackwardsRun.Enabled
-            && this.Configuration.BackwardsRun.Mode = "MultiDirectional"
+            && this.Configuration.BackwardsRun.Mode = "MultiDirectional" {
+            this.State.TraceMovement("run cancel input " source)
             this.BackwardsRun.OnRunCancel()
+        }
     }
 
     OnDashDown(*) {
@@ -147,7 +189,11 @@ class InputCoordinator {
         this.SendDashInput("{Blind}{q up}")
     }
 
-    SendDashInput(keys) => SendInput(keys)
+    SendDashInput(keys) {
+        if IsObject(this.State.MovementTrace)
+            this.State.TraceMovement("send " keys " focus=" this.Context.IsActive())
+        SendInput keys
+    }
 
     OnAbilityKey(thisHotkey) {
         pressedKey := InputCoordinator.AbilityKeyFromHotkey(thisHotkey)

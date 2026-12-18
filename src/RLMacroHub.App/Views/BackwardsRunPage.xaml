@@ -37,6 +37,13 @@
                 </StackPanel>
             </Border>
 
+            <Border Style="{StaticResource SettingCardStyle}">
+                <StackPanel Spacing="8">
+                    <ToggleSwitch Header="Enable Run Block" IsOn="{x:Bind ViewModel.RunBlockEnabled, Mode=TwoWay}" />
+                    <TextBlock Text="While the Run HUD shows ON, hold your movement key and press F. The macro uses the W input that sustains the run in every direction." Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" />
+                </StackPanel>
+            </Border>
+
             <StackPanel Orientation="Horizontal" Spacing="12">
                 <Button Content="Save Backwards Run" Style="{StaticResource AccentButtonStyle}" Command="{x:Bind ViewModel.SaveCommand}" />
                 <TextBlock Text="{x:Bind ViewModel.SaveStatus, Mode=OneWay}" Style="{StaticResource MutedTextStyle}" VerticalAlignment="Center" TextWrapping="Wrap" />

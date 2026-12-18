@@ -74,7 +74,7 @@
                         </Grid>
                     </StackPanel>
                     <ToggleSwitch Header="Force enabled when inventory closes" IsOn="{x:Bind ViewModel.ForceEnabledWhenInventoryCloses, Mode=TwoWay}" />
-                    <ToggleSwitch Header="Show the AHK autoclicker and running status HUD" IsOn="{x:Bind ViewModel.ShowOverlayStatus, Mode=TwoWay}" />
+                    <ToggleSwitch Header="Show the macro status HUD" IsOn="{x:Bind ViewModel.ShowOverlayStatus, Mode=TwoWay}" />
                 </StackPanel>
             </Border>
             <StackPanel Orientation="Horizontal" Spacing="12">

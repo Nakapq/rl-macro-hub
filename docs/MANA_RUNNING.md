@@ -28,16 +28,21 @@ Only the opposite direction on the active axis changes the session:
 
 If a physical `W` release would cancel a session while another WASD key remains held, the runtime transfers ownership of the existing logical `W` hold to the session without emitting `W Up`. The final WASD release emits the matching synthetic `W Up`. Remap output blocks new activation but does not interrupt an active run. Losing Roblox focus, opening chat, disabling the runtime, or shutting it down releases every synthetic key and restores any temporarily suppressed physical lateral key.
 
-In Multi-Directional mode only, physical `G`, `Q`, `V`, left click, and right click remain passed through to Roblox and immediately reset pending taps and active run state, with one exception: left click (M1) and right click (M2) preserve the run while autoclicking is on **HOLD** because of the selected ability's policy (`AbilityAutoclickEnabled = false`). This uses the same state as the HUD's HOLD indicator, not whether the click loop happens to be running. Once autoclicking is allowed again, the next physical M1 or M2 press cancels normally. `G`, `Q`, and `V` still cancel during HOLD. Held physical `W`/`S` keeps its matching synthetic Up/Down Arrow after cancellation even though the run HUD and activation state switch off; that arrow is released with the physical key or before a new run activates. If physical `W` is still held, ownership of the existing logical `W` hold also returns to that physical key instead of emitting `W Up`. Because Roblox can clear its internal movement state while processing a cancellation input, the runtime reasserts every still-held physical WASD direction after 30 ms. Physical movement therefore resumes in Roblox's walking state, and normal key-up events release it later.
+During an active run, Run Block uses the shared `W` hold in all four directions. Pressing `F` releases and taps `W`, waits 10 ms, then sends `W Up`, `F Down`, and `W Down` in order. For a sideways or backward run, the same input batch then taps Up Arrow to return to neutral and reasserts the held `A` or `D` input or Down Arrow for `S`.
+
+In Multi-Directional mode, `G`, `Q`, `V`, left click, and right click normally reset pending taps and the active run. While Run Block is active, these inputs still reach Roblox and the runtime preserves the run. The configured run reset and double-tap recovery also leave the active run in place during Run Block.
+
+Left and right click preserve the run while the equipped item's autoclick policy shows **HOLD**. Right click also preserves the run with Shiftlock off and no item equipped. Pressing an item slot from `1` through `=` selects it, and pressing the same slot again clears the selection. Keybinds that target an item slot use the same selection.
+
+Held physical `W`/`S` keeps its matching synthetic Up/Down Arrow after cancellation. The physical key-up or a new activation releases that arrow. A held physical `W` also takes ownership of the existing logical `W` hold. After 30 ms, the walking-restoration timer reasserts directions held continuously since cancellation so physical movement can resume.
 
 For `Q` during an active Multi-Directional run with physical `A` or `S` held, the runtime intercepts the dash key, releases `W` and any forward arrow, and reasserts A if physically held before forwarding `Q Down`. An existing Down Arrow hold is preserved while physical S remains held. This prevents `W` from taking priority when Roblox selects the dash direction. There is no additional sleep before `Q`; its physical release is forwarded as `Q Up`. The run state ends as usual. After the existing 30 ms walking-resume delay, other physically held directions are restored, so synthetic `W` stays released unless the player is also physically holding `W`.
 
-These dash adjustments require an active macro run. Outside that state, Q
-forwards only `Q Down` / `Q Up`: no directional prefix, movement reset, or new
-walking-restoration timer. Pending taps and any existing walking arrow remain
-untouched. This includes A+Q, S+Q, mixed held directions, and Q key repeat after
-the initial dash has already ended the run. A restoration timer already pending
-from an earlier run cancellation retains its original behavior.
+These dash adjustments apply during an active macro run with Run Block off.
+While walking or using Run Block, Q forwards only `Q Down` and `Q Up`.
+This includes A+Q, S+Q, mixed held directions, and Q key repeat after the
+initial dash ends the run. An existing restoration timer can still complete
+after an earlier cancellation.
 
 S remains continuously under physical input control during the dash: no
 synthetic `S Up` or `S Down` is sent before Q, after Q-down, after Q-up, or by
@@ -87,9 +92,12 @@ well as the HUD, and finish each case with all physical keys released.
 | W run, hold A/D, release W, then release remaining key | Session survives W release; final release cleans up |
 | S run, press W, release S, then W | Forward handoff works; no stuck W or arrow |
 | Lateral run, press/release W; also release A/D before W | W uses forward arrow without breaking the run; final release cleans up |
-| G, V during each direction; M1/M2 with autoclick allowed | HUD resets; held movement continues walking; key-up stops it |
-| M1/M2 press/release with autoclick HOLD in each direction | Run/HUD and movement output persist; next M1/M2 after leaving HOLD cancels normally |
+| G, V during each direction; M1/M2 with autoclick allowed and Shiftlock on | HUD resets; held movement continues walking; key-up stops it |
+| M1/M2 press/release with autoclick HOLD in each direction and Shiftlock on | Run/HUD and movement output persist; next M1/M2 after leaving HOLD cancels normally |
 | G, Q, V with autoclick HOLD | Run still cancels; HOLD exempts M1/M2 |
+| G, Q, V, M1, M2, or the reset hotkey while Run Block is active | Run and Run Block stay active until the normal release or cleanup |
+| Right click with Shiftlock off and an empty hand, then with an equipped slot that allows autoclicking | Empty hand preserves the run. An equipped slot allows cancellation |
+| Right click with Shiftlock on and an empty hand | Right click cancels the run when Run Block is off |
 | Q with A/S, including W+A and W+S held | Intended dash direction; run resets; held walking resumes |
 | A+Q, S+Q, A+S+Q, W+A+Q, W+S+Q outside a run | Only Q is forwarded; no movement changes or new restoration timer |
 | Hold S, press/release Q while running and while walking | Physical S stays held; existing backward arrow is continuous; no S re-press at Q-up or on the timer |
